@@ -83,7 +83,7 @@ abstract class AbstractGateway implements GatewayInterface, ThreeDSecureInterfac
     final public function preAuthorize(PaymentRequest $request): PaymentResponse
     {
         if ($request->isThreeD()) {
-            $threeDData = $this->initializeThreeD($request);
+            $threeDData = $this->initializeThreeDFor($request, TransactionType::PreAuth);
 
             if ($this->onThreeDInitialized !== null) {
                 ($this->onThreeDInitialized)($request->orderId, $this->gateway()->value);
@@ -146,8 +146,17 @@ abstract class AbstractGateway implements GatewayInterface, ThreeDSecureInterfac
 
     final public function initializeThreeD(PaymentRequest $request): ThreeDSecureData
     {
+        return $this->initializeThreeDFor($request, TransactionType::Purchase);
+    }
+
+    /**
+     * 3DS başlatma; $type ön provizyon (PreAuth) ile satışı (Purchase) ayırır.
+     * Server-to-server initialize yapan gateway'ler buna göre farklı endpoint seçebilir.
+     */
+    private function initializeThreeDFor(PaymentRequest $request, TransactionType $type): ThreeDSecureData
+    {
         if ($this->threeDUsesServerInitialize()) {
-            return $this->serverInitializeThreeD($request);
+            return $this->serverInitializeThreeD($request, $type);
         }
 
         $params = $this->buildThreeDFormParameters($request);
@@ -275,6 +284,15 @@ abstract class AbstractGateway implements GatewayInterface, ThreeDSecureInterfac
     }
 
     /**
+     * Server-to-server 3DS initialize endpoint'i. Varsayılan: threeDGatewayUrl().
+     * Ön provizyon için ayrı endpoint'i olan gateway'ler (ör. iyzico) override eder.
+     */
+    protected function threeDInitializeEndpoint(TransactionType $type): string
+    {
+        return $this->threeDGatewayUrl();
+    }
+
+    /**
      * 3DS tamamlama (provision) farklı bir endpoint istiyorsa onu döner; null ise
      * standart endpoint() kullanılır. (iyzico: /payment/3dsecure/auth.)
      */
@@ -353,13 +371,13 @@ abstract class AbstractGateway implements GatewayInterface, ThreeDSecureInterfac
      * hazır 3DS HTML'i (threeDSHtmlContent) alır. threeDUsesServerInitialize() true
      * olan gateway'lerde form-POST modeli yerine kullanılır.
      */
-    private function serverInitializeThreeD(PaymentRequest $request): ThreeDSecureData
+    private function serverInitializeThreeD(PaymentRequest $request, TransactionType $type): ThreeDSecureData
     {
         $parameters = $this->buildThreeDFormParameters($request);
         $parameters = array_filter($parameters, static fn ($key): bool => ! str_starts_with((string) $key, '_'), ARRAY_FILTER_USE_KEY);
 
         $payload = $this->serializer->serialize($parameters);
-        $url = $this->threeDGatewayUrl();
+        $url = $this->threeDInitializeEndpoint($type);
         $headers = $this->signRequest($payload, $url, $this->buildHttpHeaders($parameters));
 
         try {

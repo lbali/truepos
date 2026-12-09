@@ -58,11 +58,16 @@ final class IyzicoThreeDSTest extends TestCase
     }
 
     #[Test]
-    public function validate_callback_requires_payment_id_and_conversation_id(): void
+    public function validate_callback_requires_payment_id_conversation_id_and_valid_signature(): void
     {
         $gateway = $this->gateway();
-        $this->assertTrue($gateway->validateThreeDCallbackPayload(['paymentId' => '123', 'conversationId' => 'ORD-1']));
-        $this->assertFalse($gateway->validateThreeDCallbackPayload(['conversationId' => 'ORD-1']));
+        $signature = hash_hmac('sha256', ':ORD-1:1:123:success', 'SECRET');
+        $payload = ['status' => 'success', 'paymentId' => '123', 'conversationId' => 'ORD-1', 'mdStatus' => '1'];
+
+        $this->assertTrue($gateway->validateThreeDCallbackPayload($payload + ['signature' => $signature]));
+        $this->assertFalse($gateway->validateThreeDCallbackPayload($payload), 'İmzasız callback reddedilmeli.');
+        $this->assertFalse($gateway->validateThreeDCallbackPayload($payload + ['signature' => str_repeat('0', 64)]));
+        $this->assertFalse($gateway->validateThreeDCallbackPayload(['conversationId' => 'ORD-1', 'signature' => $signature]));
         $this->assertFalse($gateway->validateThreeDCallbackPayload([]));
     }
 
