@@ -58,6 +58,13 @@ return [
     'threed_failure_url' => env('TRUEPOS_3D_FAILURE_URL', '/'),
     'threed_mapping_ttl' => 3600,
 
+    // Callback sonucu önbelleğe yazılır ve kullanıcı bu GET rotasına yönlendirilir.
+    // Rota aşağıdaki middleware'lerle (varsayılan: web) çalışır ve sonucu
+    // session('truepos_response') olarak flash'lar.
+    'threed_result_route' => env('TRUEPOS_3D_RESULT_ROUTE', '/truepos/3d/result'),
+    'threed_result_middleware' => ['web'],
+    'threed_result_ttl' => 300,
+
     'allowed_callback_ips' => [],
 
     /*

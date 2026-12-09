@@ -8,6 +8,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 use TruePos\Contracts\GatewayInterface;
+use TruePos\DataTransferObjects\PaymentResponse;
 use TruePos\Decorators\LoggingGateway;
 use TruePos\Decorators\RetryGateway;
 use TruePos\Enums\Gateway;
@@ -57,6 +58,40 @@ final class TruePosManager
     public function resolveThreeDMapping(string $orderId): ?string
     {
         return $this->cache?->get("truepos_3d_{$orderId}");
+    }
+
+    /**
+     * 3DS callback sonucunu kısa ömürlü, tahmin edilemez bir anahtarla önbelleğe yazar.
+     * Önbellek yoksa null döner.
+     */
+    public function storeThreeDResult(PaymentResponse $response): ?string
+    {
+        if ($this->cache === null) {
+            return null;
+        }
+
+        $token = bin2hex(random_bytes(20));
+        $ttl = (int) ($this->config['threed_result_ttl'] ?? 300);
+
+        $this->cache->set("truepos_3d_result_{$token}", $response, $ttl);
+
+        return $token;
+    }
+
+    /**
+     * Önbellekteki 3DS sonucunu bir kez okur ve siler.
+     */
+    public function pullThreeDResult(string $token): ?PaymentResponse
+    {
+        if ($this->cache === null || preg_match('/^[a-f0-9]{40}$/', $token) !== 1) {
+            return null;
+        }
+
+        $key = "truepos_3d_result_{$token}";
+        $response = $this->cache->get($key);
+        $this->cache->delete($key);
+
+        return $response instanceof PaymentResponse ? $response : null;
     }
 
     private function resolve(string $name): GatewayInterface
