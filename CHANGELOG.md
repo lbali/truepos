@@ -2,6 +2,22 @@
 
 Bu projedeki önemli değişiklikler burada belgelenir.
 
+## [Yayınlanmamış]
+
+### Düzeltmeler
+- **iyzico endpoint'leri**: `IyzicoGateway` artık `endpointFor()`'u override ediyor. Önceden tüm işlemler `payment_url`'e (`/payment/auth`) gidiyordu: ön provizyon satışa dönüşüyor, iade, iptal ve durum sorgusu yanlış endpoint'e gidiyordu. Yeni eşleme: `/payment/preauth`, `/payment/postauth`, `/v2/payment/refund`, `/payment/cancel`, `/payment/detail`. 3DS ön provizyon `/payment/3dsecure/initialize/preauth` üzerinden başlatılıyor.
+- **iyzico iade ve kapama kimliği**: iade `paymentTransactionId` yerine tutar bazlı v2 iade ile `paymentId` kullanıyor. Post-auth da `paymentId` gönderiyor.
+- **iyzico durum sorgusu**: `/payment/detail` yanıtındaki `paymentStatus` dikkate alınıyor. Sorgu başarılı olsa bile ödeme başarısızsa yanıt başarısız dönüyor. `transactionId` yoksa sipariş numarasıyla (`paymentConversationId`) sorgulanıyor.
+- **iyzico callback imzası**: `IyzicoHashGenerator::verify()` her zaman `true` dönüyordu. Artık `conversationData:conversationId:mdStatus:paymentId:status` üzerinden HMAC-SHA256 imzasını doğruluyor ve `validateThreeDCallbackPayload()` bunu kullanıyor. İmzasız callback reddedilir.
+- **3DS callback gateway tespiti**: iyzico (`conversationId`) ve PayTR (`merchant_oid`) callback'leri de eşlemeden bulunuyor. Callback URL'ine isteğe bağlı `{gateway}` parametresi eklendi.
+- **RetryGateway ve 3DS**: `retry` açıkken gateway `ThreeDSecureInterface` olarak görünmüyordu ve 3DS callback'i hata veriyordu. `RetryGateway` artık 3DS çağrılarını iç gateway'e (yeniden denemeden) yönlendiriyor.
+- **3DS sonucu oturuma ulaşmıyordu**: callback rotası `web` grubunda olmadığı için `->with('truepos_response', ...)` flash'ı kayboluyordu. Callback artık oturumsuz kalıyor ve sonucu `web` grubundaki yeni `truepos.threed.result` rotası (GET) üzerinden kullanıcının oturumuna flash'lıyor. CSRF muafiyeti Laravel 11+ sınıfı `ValidateCsrfToken`'ı da kapsıyor.
+
+### Eklenenler
+- Ayarlar: `threed_result_route`, `threed_result_middleware`, `threed_result_ttl`, iyzico için isteğe bağlı `base_url`.
+- `TruePosManager::storeThreeDResult()` ve `pullThreeDResult()`.
+- `AbstractGateway::threeDInitializeEndpoint(TransactionType)` hook'u.
+
 ## [0.2.0-beta] - 2026-06-18
 
 ### Eklenenler

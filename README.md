@@ -8,7 +8,7 @@ Tüm Türk sanal POS sağlayıcılarını tek bir birleşik API altında toplaya
 
 Bir sağlayıcıdan diğerine geçmek için tek yapmanız gereken ayarları değiştirmek — kodunuz aynı kalır.
 
-> **Durum: Beta** — Canlıya almadan önce kendi banka/ödeme kuruluşu bilgilerinizle test edin. 3DS geri dönüşleri mümkün olan yerlerde hash ile doğrulanır; bazı sağlayıcılarda (PosNet, Iyzico) doğrulama sunucudan sunucuya provizyon adımında yapılır.
+> **Durum: Beta** — Canlıya almadan önce kendi banka/ödeme kuruluşu bilgilerinizle test edin. 3DS geri dönüşleri mümkün olan yerlerde hash ile doğrulanır; bazı sağlayıcılarda (PosNet) doğrulama sunucudan sunucuya provizyon adımında yapılır.
 
 ## Desteklenen Sağlayıcılar
 
@@ -163,6 +163,15 @@ Event::listen(PaymentFailed::class, function (PaymentFailed $event) {
     // Hata yönetimi
 });
 ```
+
+Callback akışı iki adımlıdır. Bankanın POST'ladığı `truepos.threed.callback` rotası oturum ve CSRF olmadan çalışır. Başka siteden gelen bu POST'ta SameSite=Lax oturum çerezi gönderilmez, burada oturum açılsaydı kullanıcının mevcut oturumu yenisiyle ezilirdi. Callback sonucu kısa süreliğine önbelleğe yazar ve kullanıcıyı `web` grubundaki `truepos.threed.result` rotasına (GET) yönlendirir. Bu rota sonucu kullanıcının kendi oturumuna flash'layıp `threed_success_url` ya da `threed_failure_url` adresine gönderir:
+
+```php
+// threed_success_url sayfasında
+$response = session('truepos_response'); // PaymentResponse
+```
+
+Gateway, 3DS başlatılırken kaydedilen sipariş numarası eşlemesinden bulunur (`oid`, `OrderId`, `orderID`, `MerchantOrderId`, iyzico için `conversationId`, PayTR için `merchant_oid`). Eşleme yoksa callback URL'ine gateway adını ekleyebilirsiniz: `route('truepos.threed.callback', ['gateway' => 'iyzico'])`. İkisi birlikte varsa ve farklıysa callback reddedilir. Sonuç rotasının middleware'leri `threed_result_middleware` (varsayılan `['web']`), ömrü `threed_result_ttl` (saniye) ayarıyla değiştirilebilir.
 
 ### Kart Saklama (Card-on-File) ve Recurring
 
@@ -373,6 +382,8 @@ composer check       # Hepsi birden
 - Kart verisini mümkünse 3D Host veya barındırılan ödeme formu ile doğrudan bankada toplamak önerilir (`->threeDHost()` kullanın).
 - Banka API'leri zaman zaman geriye uyumsuz değişiklik yapabilir. Sorun yaşarsanız issue açın.
 - iyzico kimlik doğrulaması **v2 HMAC (IYZWSv2)** kullanır ve 3DS akışı **server-to-server**'dır (initialize hazır `threeDSHtmlContent` döndürür; bu HTML doğrudan render edilir). Kart saklama yalnız tokenizasyonu olan sağlayıcılarda (`CardStorageInterface`) çalışır.
+- iyzico'da `transactionId` her zaman `paymentId`'dir. İade tutar bazlı `/v2/payment/refund` ile `paymentId` üzerinden yapılır, kalem bazlı `paymentTransactionId` gerekmez. Ön provizyon `/payment/preauth`, kapama `/payment/postauth`, iptal `/payment/cancel`, durum sorgusu `/payment/detail` endpoint'ine gider. Bu adresler `payment_url`'in kök adresinden türetilir, gerekirse `base_url` ile verilebilir.
+- iyzico 3DS callback'inde gelen `signature` alanı HMAC-SHA256 ile doğrulanır. İmzası olmayan ya da tutmayan callback reddedilir.
 
 ## Güvenlik
 
