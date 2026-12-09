@@ -9,6 +9,7 @@ use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use TruePos\Contracts\GatewayInterface;
+use TruePos\Contracts\ThreeDSecureInterface;
 use TruePos\DataTransferObjects\CancelRequest;
 use TruePos\DataTransferObjects\PaymentRequest;
 use TruePos\DataTransferObjects\PaymentResponse;
@@ -131,5 +132,47 @@ final class RetryGatewayTest extends TestCase
         $result = $this->gateway->cancel($request);
 
         $this->assertSame($response, $result);
+    }
+
+    #[Test]
+    public function it_exposes_three_d_secure_of_the_inner_gateway(): void
+    {
+        $inner = Mockery::mock(GatewayInterface::class, ThreeDSecureInterface::class);
+        $response = new PaymentResponse(
+            isSuccessful: true,
+            status: TransactionStatus::Completed,
+            gateway: Gateway::Iyzico,
+            transactionType: TransactionType::Purchase,
+        );
+        $callback = ['paymentId' => 'PAY-1'];
+
+        // 3DS tamamlama idempotent değil: hata olsa bile yeniden denenmemeli.
+        $inner->expects('completeThreeD')->with($callback)->once()->andReturn($response);
+        $inner->expects('validateThreeDCallbackPayload')->with($callback)->once()->andReturn(true);
+
+        $gateway = new RetryGateway($inner, maxRetries: 2, delayMs: 0);
+
+        $this->assertInstanceOf(ThreeDSecureInterface::class, $gateway);
+        $this->assertTrue($gateway->validateThreeDCallbackPayload($callback));
+        $this->assertSame($response, $gateway->completeThreeD($callback));
+    }
+
+    #[Test]
+    public function it_does_not_retry_complete_three_d(): void
+    {
+        $inner = Mockery::mock(GatewayInterface::class, ThreeDSecureInterface::class);
+        $inner->expects('completeThreeD')->once()->andThrow(new GatewayException('Connection failed'));
+
+        $this->expectException(GatewayException::class);
+
+        (new RetryGateway($inner, maxRetries: 2, delayMs: 0))->completeThreeD([]);
+    }
+
+    #[Test]
+    public function three_d_calls_fail_clearly_when_inner_gateway_lacks_support(): void
+    {
+        $this->expectException(\BadMethodCallException::class);
+
+        $this->gateway->completeThreeD([]);
     }
 }

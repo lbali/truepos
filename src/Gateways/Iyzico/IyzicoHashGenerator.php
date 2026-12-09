@@ -14,6 +14,8 @@ use TruePos\Contracts\HashGeneratorInterface;
  *
  * For PKI (Payment Key Identifier) string generation:
  * Concatenate all request fields in a specific format [key=value,]
+ *
+ * verify(): 3DS callback imzası (HMAC-SHA256), bkz. metot açıklaması.
  */
 final class IyzicoHashGenerator implements HashGeneratorInterface
 {
@@ -31,18 +33,29 @@ final class IyzicoHashGenerator implements HashGeneratorInterface
         return base64_encode(hash('sha1', $hashStr, true));
     }
 
+    /**
+     * iyzico 3DS callback imzasını doğrular (iyzipay-php callbackUrl_Signature_Validation örneği):
+     *
+     *   signature = hex( HMAC-SHA256(conversationData:conversationId:mdStatus:paymentId:status, secretKey) )
+     *
+     * Boş alanlar boş string olarak birleştirilir. secretKey ya da imza yoksa false döner.
+     */
     public function verify(string $expected, array $parameters, array $credentials): bool
     {
-        // iyzico callback verification uses a different mechanism
-        $token = $parameters['token'] ?? '';
-        $secretKey = $credentials['secretKey'] ?? '';
+        $secretKey = (string) ($credentials['secretKey'] ?? '');
 
-        if ($token === '' || $token === '0') {
+        if ($expected === '' || $secretKey === '') {
             return false;
         }
 
-        // Verify using the callback token
-        return true;
+        $dataToSign = implode(':', array_map(
+            static fn (string $field): string => is_scalar($parameters[$field] ?? null) ? (string) $parameters[$field] : '',
+            ['conversationData', 'conversationId', 'mdStatus', 'paymentId', 'status'],
+        ));
+
+        $calculated = hash_hmac('sha256', $dataToSign, $secretKey);
+
+        return hash_equals($calculated, strtolower($expected));
     }
 
     /**

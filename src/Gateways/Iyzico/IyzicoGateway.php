@@ -16,6 +16,7 @@ use TruePos\Enums\Currency;
 use TruePos\Enums\Gateway;
 use TruePos\Enums\PaymentModel;
 use TruePos\Enums\TransactionType;
+use TruePos\Exceptions\InvalidConfigurationException;
 use TruePos\Exceptions\ThreeDSecureException;
 use TruePos\Gateways\AbstractGateway;
 use TruePos\ValueObjects\Money;
@@ -61,16 +62,26 @@ final class IyzicoGateway extends AbstractGateway implements CardStorageInterfac
     }
 
     /**
-     * iyzico 3DS callback doğrulaması (kriptografik değil). iyzico /payment/3dsecure/auth
-     * callback'i paymentId + conversationId döndürür; gerçek doğrulama completeThreeD()
-     * içindeki server-to-server provision çağrısında olur (iyzico geçersiz paymentId'yi
-     * orada reddeder). Bu metot yalnız zorunlu alanların varlığını kontrol eder.
+     * iyzico 3DS callback doğrulaması. callbackUrl'e gelen POST şu alanları taşır:
+     * status, paymentId, conversationData, conversationId, mdStatus, signature.
+     * signature, HMAC-SHA256 ile secretKey üzerinden hesaplanır
+     * (bkz. IyzicoHashGenerator::verify). İmza yoksa ya da tutmazsa callback reddedilir.
+     * Ödeme yine de completeThreeD() içindeki /payment/3dsecure/auth çağrısıyla kesinleşir.
      *
      * @param  array<string, mixed>  $callbackData
      */
     public function validateThreeDCallbackPayload(array $callbackData): bool
     {
-        return ! empty($callbackData['paymentId']) && ! empty($callbackData['conversationId']);
+        if (empty($callbackData['paymentId']) || empty($callbackData['conversationId'])) {
+            return false;
+        }
+
+        $signature = $callbackData['signature'] ?? null;
+        if (! is_string($signature) || $signature === '') {
+            return false;
+        }
+
+        return $this->hashGenerator->verify($signature, $callbackData, $this->credentials());
     }
 
     protected function buildPurchaseParameters(PaymentRequest $request): array
@@ -128,32 +139,35 @@ final class IyzicoGateway extends AbstractGateway implements CardStorageInterfac
         ];
     }
 
+    /** Parametreler satışla aynı; fark endpoint'te (/payment/preauth, bkz. endpointFor). */
     protected function buildPreAuthParameters(PaymentRequest $request): array
     {
-        $params = $this->buildPurchaseParameters($request);
-        $params['paymentGroup'] = 'PRODUCT';
-
-        return $params;
+        return $this->buildPurchaseParameters($request);
     }
 
+    /** /payment/postauth: ön provizyonun paymentId'si ile kapama. */
     protected function buildPostAuthParameters(string $transactionId, Money $amount): array
     {
         return [
             'locale' => $this->config['locale'] ?? 'tr',
-            'paymentTransactionId' => $transactionId,
+            'paymentId' => $transactionId,
             'paidPrice' => $amount->toDecimal(),
             'currency' => $this->currencyCode($amount),
+            'ip' => '127.0.0.1',
         ];
     }
 
+    /**
+     * Tutar bazlı iade (/v2/payment/refund): paymentId + price. Böylece ödeme yanıtındaki
+     * transactionId (paymentId) doğrudan kullanılır; kalem bazlı paymentTransactionId gerekmez.
+     */
     protected function buildRefundParameters(RefundRequest $request): array
     {
         return [
             'locale' => $this->config['locale'] ?? 'tr',
             'conversationId' => $request->orderId,
-            'paymentTransactionId' => $request->transactionId ?? '',
+            'paymentId' => $request->transactionId ?? '',
             'price' => $request->amount->toDecimal(),
-            'currency' => $this->currencyCode($request->amount),
             'ip' => '127.0.0.1',
         ];
     }
@@ -168,13 +182,20 @@ final class IyzicoGateway extends AbstractGateway implements CardStorageInterfac
         ];
     }
 
+    /** /payment/detail: paymentId varsa onunla, yoksa sipariş numarasıyla (paymentConversationId) sorgular. */
     protected function buildStatusParameters(StatusRequest $request): array
     {
-        return [
+        $params = [
             'locale' => $this->config['locale'] ?? 'tr',
             'conversationId' => $request->orderId,
-            'paymentId' => $request->transactionId ?? '',
+            'paymentConversationId' => $request->orderId,
         ];
+
+        if ($request->transactionId !== null && $request->transactionId !== '') {
+            $params['paymentId'] = $request->transactionId;
+        }
+
+        return $params;
     }
 
     protected function buildThreeDFormParameters(PaymentRequest $request): array
@@ -291,19 +312,58 @@ final class IyzicoGateway extends AbstractGateway implements CardStorageInterfac
         return new ThreeDSecureData(htmlContent: $decoded !== false && $decoded !== '' ? $decoded : $html);
     }
 
+    /**
+     * iyzico her işlem tipi için ayrı endpoint kullanır. Satış payment_url'e gider
+     * (geriye uyumluluk); diğerleri API kök adresinden türetilir.
+     */
+    protected function endpointFor(TransactionType $type): string
+    {
+        return match ($type) {
+            TransactionType::Purchase => $this->endpoint(),
+            TransactionType::PreAuth => $this->baseUrl().'/payment/preauth',
+            TransactionType::PostAuth => $this->baseUrl().'/payment/postauth',
+            TransactionType::Refund => $this->baseUrl().'/v2/payment/refund',
+            TransactionType::Cancel => $this->baseUrl().'/payment/cancel',
+            TransactionType::StatusQuery => $this->baseUrl().'/payment/detail',
+        };
+    }
+
+    /** 3DS ön provizyon /payment/3dsecure/initialize/preauth'a, satış threed_gateway_url'e gider. */
+    protected function threeDInitializeEndpoint(TransactionType $type): string
+    {
+        if ($type === TransactionType::PreAuth) {
+            return $this->baseUrl().'/payment/3dsecure/initialize/preauth';
+        }
+
+        return $this->threeDGatewayUrl();
+    }
+
     /** 3DS tamamlama iyzico'da /payment/3dsecure/auth'a gider (purchase endpoint'i değil). */
-    protected function threeDProvisionEndpoint(): ?string
+    protected function threeDProvisionEndpoint(): string
     {
         if (! empty($this->config['threed_auth_url'])) {
             return (string) $this->config['threed_auth_url'];
         }
 
-        $parts = parse_url((string) ($this->config['payment_url'] ?? ''));
-        if (isset($parts['scheme'], $parts['host'])) {
-            return $parts['scheme'].'://'.$parts['host'].'/payment/3dsecure/auth';
+        return $this->baseUrl().'/payment/3dsecure/auth';
+    }
+
+    /**
+     * API kök adresi: config('base_url') verilmişse o, yoksa payment_url'in
+     * scheme://host[:port] kısmı (ör. https://sandbox-api.iyzipay.com).
+     */
+    private function baseUrl(): string
+    {
+        if (! empty($this->config['base_url'])) {
+            return rtrim((string) $this->config['base_url'], '/');
         }
 
-        return null;
+        $parts = parse_url((string) ($this->config['payment_url'] ?? ''));
+        if (! is_array($parts) || ! isset($parts['scheme'], $parts['host'])) {
+            throw InvalidConfigurationException::missingKey('iyzico', 'base_url');
+        }
+
+        return $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
     }
 
     /**

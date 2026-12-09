@@ -23,6 +23,12 @@ final class IyzicoResponseParser implements ResponseParserInterface
         $status = $rawResponse['status'] ?? '';
         $isApproved = $status === 'success';
 
+        // /payment/detail'de "status" yalnız sorgunun başarısını gösterir; ödemenin
+        // kendi durumu paymentStatus alanındadır (SUCCESS, FAILURE, INIT_THREEDS...).
+        if ($type === TransactionType::StatusQuery && isset($rawResponse['paymentStatus'])) {
+            $isApproved = $isApproved && $rawResponse['paymentStatus'] === 'SUCCESS';
+        }
+
         return new PaymentResponse(
             isSuccessful: $isApproved,
             status: $isApproved ? TransactionStatus::Completed : TransactionStatus::Failed,

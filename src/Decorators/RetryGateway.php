@@ -5,17 +5,26 @@ declare(strict_types=1);
 namespace TruePos\Decorators;
 
 use TruePos\Contracts\GatewayInterface;
+use TruePos\Contracts\ThreeDSecureInterface;
 use TruePos\DataTransferObjects\CancelRequest;
 use TruePos\DataTransferObjects\PaymentRequest;
 use TruePos\DataTransferObjects\PaymentResponse;
 use TruePos\DataTransferObjects\RefundRequest;
 use TruePos\DataTransferObjects\StatusRequest;
+use TruePos\DataTransferObjects\ThreeDSecureData;
 use TruePos\Enums\Gateway;
 use TruePos\Enums\PaymentModel;
 use TruePos\Exceptions\GatewayException;
 use TruePos\ValueObjects\Money;
 
-final class RetryGateway implements GatewayInterface
+/**
+ * Idempotent işlemleri (postAuthorize, cancel, status) yeniden dener.
+ *
+ * ThreeDSecureInterface'i iç gateway'e yönlendirir; böylece retry açıkken de
+ * `instanceof ThreeDSecureInterface` kontrolleri (ör. 3DS callback controller'ı)
+ * çalışır. 3DS çağrıları idempotent olmadığı için yeniden denenmez.
+ */
+final class RetryGateway implements GatewayInterface, ThreeDSecureInterface
 {
     public function __construct(
         private readonly GatewayInterface $inner,
@@ -69,6 +78,30 @@ final class RetryGateway implements GatewayInterface
     public function supportedPaymentModels(): array
     {
         return $this->inner->supportedPaymentModels();
+    }
+
+    public function initializeThreeD(PaymentRequest $request): ThreeDSecureData
+    {
+        return $this->threeDSecure()->initializeThreeD($request);
+    }
+
+    public function completeThreeD(array $callbackData): PaymentResponse
+    {
+        return $this->threeDSecure()->completeThreeD($callbackData);
+    }
+
+    public function validateThreeDCallbackPayload(array $callbackData): bool
+    {
+        return $this->threeDSecure()->validateThreeDCallbackPayload($callbackData);
+    }
+
+    private function threeDSecure(): ThreeDSecureInterface
+    {
+        if (! $this->inner instanceof ThreeDSecureInterface) {
+            throw new \BadMethodCallException('Inner gateway does not support 3D Secure.');
+        }
+
+        return $this->inner;
     }
 
     private function retry(\Closure $operation): PaymentResponse

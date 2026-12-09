@@ -27,10 +27,10 @@ interface ThreeDSecureInterface
     /**
      * Validate the 3DS callback payload.
      *
-     * For gateways with callback hash/signature (NestPay, Garanti, etc.):
+     * For gateways with callback hash/signature (NestPay, Garanti, Iyzico, etc.):
      * performs cryptographic verification of the callback data.
      *
-     * For gateways without callback signatures (PosNet, Iyzico):
+     * For gateways without callback signatures (PosNet):
      * performs payload sanity check (required fields present, token format).
      * Actual payment verification happens server-to-server during
      * completeThreeD() → provision API call.
