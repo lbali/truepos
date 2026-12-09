@@ -72,7 +72,7 @@ Bir sağlayıcıdan diğerine geçmek için tek yapmanız gereken ayarları değ
 
 - PHP 8.2+
 - PSR-18 HTTP İstemcisi (Guzzle, Symfony HttpClient vb.)
-- Laravel 11/12 (isteğe bağlı — ServiceProvider, Facade, ayar dosyası, rotalar)
+- Laravel 11/12/13 (isteğe bağlı — ServiceProvider, Facade, ayar dosyası, rotalar). Laravel 13 PHP 8.3+ ister.
 
 ## Kurulum
 
